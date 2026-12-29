@@ -76,9 +76,16 @@ export async function importPackFromFiles(files: FileList | File[]): Promise<Imp
   let author = 'Imported';
   let source = list.map((f) => f.name).join(', ');
 
+  const MAX_ARCHIVE_BYTES = 80 * 1024 * 1024;
+  const MAX_ENTRY_BYTES = 15 * 1024 * 1024;
+
   for (const file of list) {
     const lower = file.name.toLowerCase();
     if (lower.endsWith('.zip') || lower.endsWith('.wastickers')) {
+      if (file.size > MAX_ARCHIVE_BYTES) {
+        warnings.push(`الملف ${file.name} أكبر من الحد الآمن (80MB)`);
+        continue;
+      }
       const zip = await JSZip.loadAsync(file);
       packName = file.name.replace(/\.(zip|wastickers)$/i, '') || packName;
       source = file.name;
@@ -113,6 +120,10 @@ export async function importPackFromFiles(files: FileList | File[]): Promise<Imp
       for (const entry of entries.slice(0, 60)) {
         try {
           const raw = await entry.async('blob');
+          if (raw.size > MAX_ENTRY_BYTES) {
+            warnings.push(`تجاوز الملف كبير الحجم (>15MB): ${entry.name}`);
+            continue;
+          }
           const mime = entry.name.toLowerCase().endsWith('.webp')
             ? 'image/webp'
             : entry.name.toLowerCase().endsWith('.gif')
@@ -120,6 +131,13 @@ export async function importPackFromFiles(files: FileList | File[]): Promise<Imp
               : entry.name.toLowerCase().endsWith('.svg')
                 ? 'image/svg+xml'
                 : 'image/png';
+          if (mime === 'image/svg+xml') {
+            const svgText = await raw.text();
+            if (/<script|on\w+\s*=|javascript:|<foreignObject/i.test(svgText)) {
+              warnings.push(`تم حظر ملف SVG غير آمن: ${entry.name}`);
+              continue;
+            }
+          }
           const blob = new Blob([raw], { type: mime });
           const dataUrl = await fileToDataUrl(blob);
           const img = await loadImage(dataUrl);
@@ -150,6 +168,13 @@ export async function importPackFromFiles(files: FileList | File[]): Promise<Imp
         warnings.push(`يحتوي البكج على ${tgsCount} ملف .tgs (Lottie متجه) — يمكن تعديل الصور الثابتة و GIF/WebP مباشرة.`);
       }
     } else if (/\.(png|webp|jpg|jpeg|gif|svg)$/i.test(lower)) {
+      if (lower.endsWith('.svg')) {
+        const svgText = await file.text();
+        if (/<script|on\w+\s*=|javascript:|<foreignObject/i.test(svgText)) {
+          warnings.push(`تم حظر ملف SVG غير آمن: ${file.name}`);
+          continue;
+        }
+      }
       const dataUrl = await fileToDataUrl(file);
       const img = await loadImage(dataUrl);
       const clean = createCanvasFromImage(img, 512);
@@ -230,8 +255,7 @@ export async function importPackFromUrl(
       }
       title = setJson.result.title || tgName;
       stickersMeta = setJson.result.stickers || [];
-      fileBaseBuilder = (fp) =>
-        withProxy(`https://api.telegram.org/file/bot${token}/${fp}`, proxy);
+      fileBaseBuilder = (fp) => `https://api.telegram.org/file/bot${token}/${fp}`;
     } else {
       // Proxy worker endpoint handles /api/telegram?name=...
       const workerUrl = `${proxy.replace(/\/$/, '')}/?pack=${encodeURIComponent(tgName)}`;
@@ -329,9 +353,9 @@ export async function importPackFromUrl(
     };
   }
 
-  // Direct URL (.zip, .wastickers, or single image/GIF)
-  if (!/^https?:\/\//i.test(url)) {
-    throw new Error('أدخل رابطاً صحيحاً يبدأ بـ https:// أو رابط بكج تلجرام t.me/addstickers/...');
+  // Direct URL (.zip, .wastickers, or single image/GIF) — HTTPS only
+  if (!/^https:\/\//i.test(url)) {
+    throw new Error('لحمايتك، أدخل رابطاً آمناً يبدأ بـ https:// أو رابط بكج تلجرام t.me/addstickers/...');
   }
 
   onProgress?.('جاري تنزيل الملف من الرابط...', 25);

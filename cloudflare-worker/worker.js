@@ -1,37 +1,85 @@
 /**
- * Cloudflare Worker اختياري (مجاني 100%)
- * يتيح استيراد بكجات تلجرام وروابط الصور الخارجية داخل GitHub Pages بدون قيود CORS
- * وبدون تعريض Telegram Bot Token في المتصفح!
+ * Cloudflare Worker اختياري وآمن (مجاني 100%)
+ * يتيح استيراد بكجات تلجرام داخل GitHub Pages بدون قيود CORS
+ * وبدون تسريب أو كشف TELEGRAM_BOT_TOKEN للمتصفح إطلاقاً!
  *
- * طريقة النشر (دقيقتين):
+ * طريقة النشر:
  * 1) افتح https://dash.cloudflare.com -> Workers & Pages -> Create Worker
  * 2) الصق هذا الكود ثم Deploy
- * 3) من Settings -> Variables -> أضف Secret باسم TELEGRAM_BOT_TOKEN (من @BotFather)
+ * 3) من Settings -> Variables and Secrets:
+ *    - أضف Secret باسم TELEGRAM_BOT_TOKEN (من @BotFather)
+ *    - (اختياري ومُفضّل) أضف متغير ALLOWED_ORIGIN بقيمة رابط موقعك مثلاً: https://n911t.github.io
  * 4) انسخ رابط الـ Worker وضعه في إعدادات استيراد البكجات داخل التطبيق.
  */
 
+const PACK_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{2,63}$/;
+const FILE_ID_RE = /^[A-Za-z0-9_-]{10,200}$/;
+
+function getCorsHeaders(request, env) {
+  const origin = request.headers.get('Origin') || '';
+  const allowed = (env.ALLOWED_ORIGIN || 'https://n911t.github.io')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const allowOrigin =
+    allowed.includes('*')
+      ? '*'
+      : allowed.includes(origin)
+        ? origin
+        : allowed[0];
+
+  return {
+    'Access-Control-Allow-Origin': allowOrigin,
+    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'Vary': 'Origin',
+    'X-Content-Type-Options': 'nosniff',
+  };
+}
+
 export default {
   async fetch(request, env) {
-    const corsHeaders = {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
-    };
+    const corsHeaders = getCorsHeaders(request, env);
 
     if (request.method === 'OPTIONS') {
       return new Response(null, { headers: corsHeaders });
     }
+    if (request.method !== 'GET') {
+      return new Response(JSON.stringify({ error: 'Method not allowed' }), {
+        status: 405,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
 
+    const token = env.TELEGRAM_BOT_TOKEN;
     const reqUrl = new URL(request.url);
     const packName = reqUrl.searchParams.get('pack');
-    const proxyUrl = reqUrl.searchParams.get('url');
+    const fileId = reqUrl.searchParams.get('file');
 
-    // Mode 1: Fetch Telegram sticker pack metadata + direct proxied image URLs
+    // Enforce origin check when ALLOWED_ORIGIN is configured (non-wildcard)
+    const origin = request.headers.get('Origin');
+    if (origin && env.ALLOWED_ORIGIN && env.ALLOWED_ORIGIN !== '*') {
+      const allowedList = env.ALLOWED_ORIGIN.split(',').map((s) => s.trim());
+      if (!allowedList.includes(origin)) {
+        return new Response(JSON.stringify({ error: 'Origin not allowed' }), {
+          status: 403,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+    }
+
+    // Mode 1: Fetch Telegram sticker pack metadata WITHOUT exposing the bot token
     if (packName) {
-      const token = env.TELEGRAM_BOT_TOKEN;
       if (!token) {
         return new Response(JSON.stringify({ error: 'TELEGRAM_BOT_TOKEN is not configured' }), {
           status: 500,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      if (!PACK_NAME_RE.test(packName)) {
+        return new Response(JSON.stringify({ error: 'Invalid Telegram pack name' }), {
+          status: 400,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
@@ -47,26 +95,14 @@ export default {
         });
       }
 
-      const stickers = await Promise.all(
-        (data.result.stickers || []).slice(0, 40).map(async (s) => {
-          const gf = await fetch(
-            `https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(s.file_id)}`
-          );
-          const gfj = await gf.json();
-          const fp = gfj.result?.file_path;
-          return {
-            file_id: s.file_id,
-            emoji: s.emoji,
-            is_animated: s.is_animated,
-            is_video: s.is_video,
-            url: fp
-              ? `${reqUrl.origin}/?url=${encodeURIComponent(
-                  `https://api.telegram.org/file/bot${token}/${fp}`
-                )}`
-              : '',
-          };
-        })
-      );
+      // Return opaque Worker ?file=<file_id> URLs — bot token NEVER leaves Cloudflare!
+      const stickers = (data.result.stickers || []).slice(0, 40).map((s) => ({
+        file_id: s.file_id,
+        emoji: s.emoji,
+        is_animated: Boolean(s.is_animated),
+        is_video: Boolean(s.is_video),
+        url: `${reqUrl.origin}/?file=${encodeURIComponent(s.file_id)}`,
+      }));
 
       return new Response(
         JSON.stringify({ title: data.result.title, name: data.result.name, stickers }),
@@ -74,25 +110,40 @@ export default {
       );
     }
 
-    // Mode 2: CORS proxy for downloading direct image/zip URLs
-    if (proxyUrl) {
-      let target;
-      try {
-        target = new URL(proxyUrl);
-      } catch {
-        return new Response('Invalid URL', { status: 400, headers: corsHeaders });
+    // Mode 2: Safely stream a Telegram sticker file by file_id (no token leak, no open proxy!)
+    if (fileId) {
+      if (!token) {
+        return new Response('TELEGRAM_BOT_TOKEN is not configured', {
+          status: 500,
+          headers: corsHeaders,
+        });
       }
-      if (!['http:', 'https:'].includes(target.protocol)) {
-        return new Response('Unsupported protocol', { status: 400, headers: corsHeaders });
+      if (!FILE_ID_RE.test(fileId)) {
+        return new Response('Invalid file_id', { status: 400, headers: corsHeaders });
       }
-      const upstream = await fetch(target.toString());
+
+      const gf = await fetch(
+        `https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`
+      );
+      const gfj = await gf.json();
+      const fp = gfj.result?.file_path;
+      if (!gfj.ok || !fp || fp.includes('..') || !fp.startsWith('stickers/')) {
+        return new Response('Sticker file not available', { status: 404, headers: corsHeaders });
+      }
+
+      const upstream = await fetch(`https://api.telegram.org/file/bot${token}/${fp}`);
+      if (!upstream.ok) {
+        return new Response('Failed to download sticker', { status: 502, headers: corsHeaders });
+      }
+
       const headers = new Headers(corsHeaders);
       headers.set('Content-Type', upstream.headers.get('Content-Type') || 'application/octet-stream');
-      return new Response(upstream.body, { status: upstream.status, headers });
+      headers.set('Cache-Control', 'public, max-age=86400');
+      return new Response(upstream.body, { status: 200, headers });
     }
 
     return new Response(
-      JSON.stringify({ ok: true, usage: '?pack=TELEGRAM_PACK_NAME or ?url=https://...' }),
+      JSON.stringify({ ok: true, usage: '?pack=TELEGRAM_PACK_NAME (token stays server-side)' }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   },

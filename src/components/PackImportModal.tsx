@@ -164,13 +164,29 @@ export const PackImportModal: React.FC<PackImportModalProps> = ({
                   مرفق داخل المشروع ملف جاهز للنشر خلال دقيقة: <code className="text-violet-300">cloudflare-worker/worker.js</code>
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={handleSaveConfig}
-                className="px-4 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-xs font-bold text-white"
-              >
-                حفظ الإعدادات محلياً
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={handleSaveConfig}
+                  className="px-4 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-xs font-bold text-white"
+                >
+                  حفظ الإعدادات محلياً
+                </button>
+                {(tokenDraft || proxyDraft) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTokenDraft('');
+                      setProxyDraft('');
+                      onSaveSettings({ ...settings, telegramBotToken: '', corsProxyUrl: '' });
+                      setShowConfig(false);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 text-xs font-bold text-rose-200"
+                  >
+                    مسح التوكن والبيانات
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>

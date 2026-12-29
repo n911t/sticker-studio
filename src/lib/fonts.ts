@@ -81,12 +81,24 @@ export async function importFontFromUrl(input: string): Promise<CustomFontRecord
   const trimmed = input.trim();
   if (!trimmed) throw new Error('أدخل رابط الخط أو اسم خط من Google Fonts');
 
-  // Direct font file URL (.ttf/.otf/.woff/.woff2)
+  // Direct font file URL (.ttf/.otf/.woff/.woff2) — enforce HTTPS only
   if (/\.(ttf|otf|woff2?)(\?.*)?$/i.test(trimmed)) {
-    const resp = await fetch(trimmed);
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      throw new Error('الرابط غير صالح');
+    }
+    if (parsed.protocol !== 'https:') {
+      throw new Error('لحمايتك، يُسمح فقط بروابط الخطوط الآمنة التي تبدأ بـ https://');
+    }
+    const resp = await fetch(parsed.toString());
     if (!resp.ok) throw new Error('تعذر تنزيل ملف الخط (قد يمنع الموقع التنزيل المباشر CORS — نزّل الملف وارفعه يدوياً)');
     const buffer = await resp.arrayBuffer();
-    const rawName = trimmed.split('/').pop()?.split('?')[0] || 'WebFont';
+    if (buffer.byteLength > 15 * 1024 * 1024) {
+      throw new Error('حجم ملف الخط كبير جداً (الحد الأقصى 15MB)');
+    }
+    const rawName = parsed.pathname.split('/').pop() || 'WebFont';
     const baseName = cleanFontName(rawName) || 'WebFont';
     const family = `WebFont_${baseName.replace(/[^a-zA-Z0-9]/g, '_')}_${Date.now().toString(36).slice(-4)}`;
     await registerFontBuffer(family, buffer);
@@ -98,24 +110,34 @@ export async function importFontFromUrl(input: string): Promise<CustomFontRecord
       source: 'upload',
       format: rawName.split('.').pop()?.toUpperCase() || 'FONT',
       data: buffer,
-      url: trimmed,
+      url: parsed.toString(),
       createdAt: Date.now(),
     };
     await saveCustomFont(record);
     return record;
   }
 
-  // Google Fonts CSS URL or family name
+  // Google Fonts CSS URL or family name (strictly allow fonts.googleapis.com only)
   let cssUrl = trimmed;
   let familyName = trimmed;
 
-  if (trimmed.includes('fonts.googleapis.com')) {
-    const match = trimmed.match(/family=([^:&]+)/);
+  if (/^https?:\/\//i.test(trimmed)) {
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      throw new Error('الرابط غير صالح');
+    }
+    if (parsed.protocol !== 'https:' || parsed.hostname !== 'fonts.googleapis.com') {
+      throw new Error('لحمايتك، روابط CSS مسموحة فقط من fonts.googleapis.com أو ارفع ملف الخط مباشرة (TTF/OTF/WOFF).');
+    }
+    const match = parsed.search.match(/family=([^:&]+)/);
     familyName = match ? decodeURIComponent(match[1].replace(/\+/g, ' ')) : 'Google Font';
+    cssUrl = parsed.toString();
   } else {
     // User typed a font name like "Readex Pro" or "IBM Plex Sans Arabic"
-    familyName = trimmed;
-    const encoded = encodeURIComponent(trimmed).replace(/%20/g, '+');
+    familyName = trimmed.replace(/[<>"';]/g, '').trim();
+    const encoded = encodeURIComponent(familyName).replace(/%20/g, '+');
     cssUrl = `https://fonts.googleapis.com/css2?family=${encoded}:wght@400;600;700&display=swap`;
   }
 
