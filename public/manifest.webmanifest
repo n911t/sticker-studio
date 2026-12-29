@@ -1,0 +1,21 @@
+{
+  "name": "استوديو الستيكرات — Sticker Studio",
+  "short_name": "Sticker Studio",
+  "description": "اصنع ستيكرات تلجرام وواتساب وإنستغرام مع عزل الخلفية، تحويل GIF، الخطوط العربية، وتعديل الصور الاحترافي",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#08090e",
+  "theme_color": "#0f1119",
+  "lang": "ar",
+  "dir": "rtl",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

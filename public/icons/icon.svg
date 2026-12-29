@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7c3aed"/>
+      <stop offset="50%" stop-color="#4f46e5"/>
+      <stop offset="100%" stop-color="#06b6d4"/>
+    </linearGradient>
+    <filter id="sh" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#08090e" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- Sticker peel card -->
+  <g filter="url(#sh)">
+    <path d="M128 112 h192 a64 64 0 0 1 64 64 v128 l-96 96 h-160 a64 64 0 0 1 -64 -64 v-160 a64 64 0 0 1 64 -64 z" fill="#ffffff"/>
+    <path d="M384 304 l-96 96 v-48 a48 48 0 0 1 48 -48 z" fill="#cbd5e1"/>
+    <!-- Smiley / expressive spark -->
+    <circle cx="204" cy="224" r="20" fill="#1e1b4b"/>
+    <circle cx="300" cy="224" r="20" fill="#1e1b4b"/>
+    <path d="M196 278 q56 54 112 0" fill="none" stroke="#7c3aed" stroke-width="20" stroke-linecap="round"/>
+    <!-- Sparkle star -->
+    <path d="M366 136 l10 26 l26 10 l-26 10 l-10 26 l-10 -26 l-26 -10 l26 -10 z" fill="#facc15"/>
+  </g>
+</svg>
